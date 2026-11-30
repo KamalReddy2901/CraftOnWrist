@@ -34,7 +34,7 @@ adb -s WATCH_IP:DEBUG_PORT install -r app/build/outputs/apk/debug/app-debug.apk
 adb -s WATCH_IP:DEBUG_PORT shell am start -n com.craftonwrist/.MainActivity
 ```
 
-You can open **Preview demo** on the watch before connecting Craft. The demo uses sample tasks inside the app.
+You can open **Preview demo** on the watch before connecting Craft. The demo uses sample tasks inside the app, and you can check off and reorder them to try the controls. Nothing is sent to Craft.
 
 [Android's Wear OS Wi-Fi debugging guide](https://developer.android.com/training/wearables/get-started/debug-wifi)
 
@@ -73,6 +73,20 @@ Opening the app checks for updates, with a two-minute grace interval between aut
 In **Settings**, allow notifications and enable the reminders you want. Day-before and same-day reminders are enabled by default. The morning briefing and unfinished-priority reminders are optional. The selected time applies to all four reminder types and defaults to 08:00 India Standard Time. Deadline alerts open the associated task. The morning briefing leads with due-today and due-tomorrow counts. Alerts can be snoozed for 30 minutes. WorkManager schedules a daily check for the selected time and also checks after fresh data is retrieved. Wear OS battery management can delay sync, reminders, snoozes, and surface updates. Use **Test notification** in Settings to check delivery.
 
 Dates come from Craft's date-only `scheduleDate` fields and are interpreted as calendar dates in Asia/Kolkata. The Upcoming view starts with today's pending tasks. Completed and cancelled items are excluded from counts, deadlines, and reminders. Enable **Completed tasks** to see them in task lists.
+
+## Design
+
+The interface uses an OLED-black background, a grey ramp, and one accent colour (`#FF4D2E`) reserved for what needs attention: open priorities, tasks due today, overdue tasks, and switches that are on. Large counts use the dot-matrix Doto typeface, labels use Space Mono, and task text uses Space Grotesk. The fonts are subset and bundled under the SIL Open Font License; see `licenses/`. Tokens and shared components live in `Design.kt`, and tiles use the same palette.
+
+Overdue tasks appear at the top of **Upcoming** and on the Deadlines tile.
+
+## Screenshots
+
+`ScreensTest` drives the demo with Robolectric and renders each screen at Galaxy Watch size. Record PNGs to `app/build/screens/` with:
+
+```sh
+./gradlew testDebugUnitTest --tests '*ScreensTest*' -Droborazzi.test.record=true
+```
 
 ## Troubleshooting
 

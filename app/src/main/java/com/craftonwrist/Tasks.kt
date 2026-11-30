@@ -36,6 +36,9 @@ internal data class TaskList(val sections: List<Section>) {
     fun upcoming(today: LocalDate) = sections.flatMap { it.pending }
         .filter { it.date != null && it.date >= today }
         .sortedBy { it.date }
+    fun overdue(today: LocalDate) = sections.flatMap { it.pending }
+        .filter { it.date != null && it.date < today }
+        .sortedBy { it.date }
 }
 
 internal object CraftParser {
@@ -132,6 +135,8 @@ internal val sample = TaskList(
     listOf(
         Section(PRIORITY_ID, "PRIORITY RN", "#6155F5", listOf(Task("p", "Review today’s priorities"), Task("q", "Pack for tomorrow"))),
         Section("deadline", "01 / DEADLINE", "#FF3F69", listOf(
+            Task("r", "Renew bike insurance", date = LocalDate.now(craftZone).minusDays(2)),
+            Task("t", "Book dentist appointment", date = LocalDate.now(craftZone)),
             Task("d", "Submit project outline", date = LocalDate.now(craftZone).plusDays(1)),
             Task("e", "Send final slides", date = LocalDate.now(craftZone).plusDays(5)),
         )),

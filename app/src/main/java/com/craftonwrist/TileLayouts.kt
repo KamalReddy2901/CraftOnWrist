@@ -1,6 +1,5 @@
 package com.craftonwrist
 
-import android.graphics.Color
 import androidx.wear.protolayout.ActionBuilders
 import androidx.wear.protolayout.ColorBuilders.argb
 import androidx.wear.protolayout.DimensionBuilders.dp
@@ -13,10 +12,12 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val ink = 0xFFF8FAFC.toInt()
-private val muted = 0xFFAAB5D0.toInt()
-private val night = 0xFF070B14.toInt()
-private val panel = 0xFF11182A.toInt()
+// Same tokens as the app: OLED black, greys, and one accent for what needs attention.
+private val ink = 0xFFF2F2F2.toInt()
+private val muted = 0xFF9A9A9A.toInt()
+private val dim = 0xFF5E5E5E.toInt()
+private val night = 0xFF000000.toInt()
+private val panel = 0xFF121212.toInt()
 private val shortDate = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val sectionPrefix = Regex("""^\d+\s*/\s*""")
 
@@ -34,7 +35,7 @@ internal class CraftTileLayout(
         val content = when {
             list == null -> message(kind.title, "Sync your tasks", "Open Craft on Wrist")
             kind == SurfaceKind.PRIORITY -> priority(list.priority?.pending.orEmpty())
-            kind == SurfaceKind.DEADLINE -> deadlines(list.upcoming(today), today)
+            kind == SurfaceKind.DEADLINE -> deadlines(list.overdue(today) + list.upcoming(today), today)
             else -> overview(list)
         }
         return Layout.Box.Builder()
@@ -54,7 +55,7 @@ internal class CraftTileLayout(
         val shown = tasks.take(2)
         return column(body)
             .addContent(kicker("Priority"))
-            .addContent(metric(tasks.size.toString(), "pending"))
+            .addContent(metric(tasks.size.toString(), "open", accent))
             .addContent(vSpace(5f))
             .apply {
                 shown.forEachIndexed { index, task ->
@@ -69,8 +70,8 @@ internal class CraftTileLayout(
     }
 
     private fun priorityRow(title: String): Layout.LayoutElement = row(body, if (wide) 37f else 32f)
-        .setModifiers(surface(mix(panel, accent, 0.09f), 15f, sidePadding = 10f))
-        .addContent(marker(accent, 5f, 13f))
+        .setModifiers(surface(panel, 15f, sidePadding = 10f))
+        .addContent(marker(muted, 5f, 5f))
         .addContent(hSpace(8f))
         .addContent(labelBox(title, body - 40f, ink, if (wide) 14f else 12f, lines = 2))
         .build()
@@ -79,13 +80,17 @@ internal class CraftTileLayout(
         val next = tasks.firstOrNull() ?: return message("Deadlines", "All clear", "No upcoming deadlines")
         val date = requireNotNull(next.date)
         val days = date.toEpochDay() - today.toEpochDay()
-        val value = if (days == 0L) "Today" else "${days}d"
+        val (value, label) = when {
+            days == 0L -> "Today" to date.format(shortDate)
+            days < 0L -> "${-days}d" to "late"
+            else -> "${days}d" to date.format(shortDate)
+        }
         return column(body)
-            .addContent(kicker("Next deadline"))
-            .addContent(metric(value, date.format(shortDate)))
+            .addContent(kicker(if (days < 0) "Overdue" else "Next up"))
+            .addContent(metric(value, label, if (days <= 0) accent else ink))
             .addContent(vSpace(7f))
             .addContent(Layout.Box.Builder().setWidth(dp(body)).setHeight(dp(if (wide) 44f else 40f))
-                .setModifiers(surface(mix(panel, accent, 0.13f), 16f, sidePadding = 12f))
+                .setModifiers(surface(panel, 16f, sidePadding = 12f))
                 .addContent(text(next.title, ink, if (wide) 15f else 14f, lines = 2, center = true, bold = true))
                 .build())
             .apply {
@@ -94,7 +99,7 @@ internal class CraftTileLayout(
                     addContent(row(body, 24f)
                         .setModifiers(surface(panel, 12f, sidePadding = 9f))
                         .addContent(labelBox(following.title, body - 62f, muted, 11f, bold = false))
-                        .addContent(labelBox(requireNotNull(following.date).format(shortDate), 43f, accent, 11f, end = true))
+                        .addContent(labelBox(requireNotNull(following.date).format(shortDate), 43f, muted, 11f, end = true))
                         .build())
                 }
             }.build()
@@ -105,8 +110,8 @@ internal class CraftTileLayout(
         val shown = list.sections.take(5)
         val cardWidth = width * 0.76f
         return column(body)
-            .addContent(kicker("Craft overview"))
-            .addContent(metric(list.pendingCount.toString(), "pending"))
+            .addContent(kicker("Things to do"))
+            .addContent(metric(list.pendingCount.toString(), "open"))
             .addContent(vSpace(4f))
             .addContent(column(cardWidth)
                 .setModifiers(surface(panel, 16f, verticalPadding = 4f))
@@ -121,11 +126,11 @@ internal class CraftTileLayout(
     }
 
     private fun overviewRow(section: Section, cardWidth: Float): Layout.LayoutElement {
-        val base = runCatching { Color.parseColor(section.color) }.getOrDefault(accent)
-        val tone = mix(base, ink, 0.34f)
+        val flagged = section.priority && section.pending.isNotEmpty()
+        val tone = if (flagged) accent else if (section.pending.isEmpty()) dim else muted
         return row(cardWidth, if (wide) 18f else 16f)
             .setModifiers(Modifiers.Modifiers.Builder().setPadding(padding(side = 10f)).build())
-            .addContent(marker(tone, 6f, 6f))
+            .addContent(marker(if (flagged) accent else dim, 5f, 5f))
             .addContent(hSpace(7f))
             .addContent(labelBox(section.name.replace(sectionPrefix, ""), cardWidth - 62f, ink, if (wide) 12f else 11f))
             .addContent(labelBox(section.pending.size.toString(), 27f, tone, 12f, end = true))
@@ -140,15 +145,15 @@ internal class CraftTileLayout(
         .addContent(text(detail, muted, 12f, lines = 2, center = true))
         .build()
 
-    private fun metric(value: String, label: String): Layout.LayoutElement = Layout.Row.Builder()
+    private fun metric(value: String, label: String, color: Int = ink): Layout.LayoutElement = Layout.Row.Builder()
         .setVerticalAlignment(Layout.VERTICAL_ALIGN_CENTER)
-        .addContent(text(value, ink, if (wide) 38f else 33f, bold = true))
+        .addContent(text(value, color, if (wide) 38f else 33f, bold = true))
         .addContent(hSpace(7f))
-        .addContent(text(label, accent, 12f, bold = true))
+        .addContent(text(label.uppercase(Locale.ENGLISH), muted, 11f, bold = true, tracking = 0.1f))
         .build()
 
     private fun kicker(label: String): Layout.LayoutElement =
-        text(label.uppercase(Locale.ENGLISH), accent, 11f, center = true, bold = true, tracking = 0.12f)
+        text(label.uppercase(Locale.ENGLISH), muted, 10f, center = true, bold = true, tracking = 0.14f)
 
     private fun column(width: Float) = Layout.Column.Builder()
         .setWidth(dp(width)).setHorizontalAlignment(Layout.HORIZONTAL_ALIGN_CENTER)
@@ -203,13 +208,4 @@ internal class CraftTileLayout(
 
     private fun vSpace(size: Float) = Layout.Spacer.Builder().setHeight(dp(size)).build()
     private fun hSpace(size: Float) = Layout.Spacer.Builder().setWidth(dp(size)).build()
-}
-
-private fun mix(base: Int, accent: Int, amount: Float): Int {
-    fun channel(low: Int, high: Int) = (low + (high - low) * amount).toInt()
-    return Color.rgb(
-        channel(Color.red(base), Color.red(accent)),
-        channel(Color.green(base), Color.green(accent)),
-        channel(Color.blue(base), Color.blue(accent)),
-    )
 }

@@ -47,9 +47,9 @@ internal fun updateWatchSurfaces(context: Context) {
 }
 
 enum class SurfaceKind(val title: String, val screen: String, val accent: Int) {
-    PRIORITY("Priority", "priority", 0xFFA49BFF.toInt()),
-    DEADLINE("Upcoming", "deadlines", 0xFFFF7895.toInt()),
-    OVERVIEW("Craft overview", "home", 0xFF71DEB5.toInt()),
+    PRIORITY("Priority", "priority", 0xFFFF4D2E.toInt()),
+    DEADLINE("Upcoming", "deadlines", 0xFFFF4D2E.toInt()),
+    OVERVIEW("Things to do", "home", 0xFFFF4D2E.toInt()),
 }
 
 abstract class CraftTile(private val kind: SurfaceKind) : TileService() {
