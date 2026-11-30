@@ -26,7 +26,7 @@ class ScreensTest {
 
     private fun shot(name: String) {
         compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(600)
+        compose.mainClock.advanceTimeBy(1500)
         compose.onRoot().captureRoboImage("build/screens/$name.png")
     }
 

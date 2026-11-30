@@ -76,7 +76,9 @@ Dates come from Craft's date-only `scheduleDate` fields and are interpreted as c
 
 ## Design
 
-The interface uses an OLED-black background, a grey ramp, and one accent colour (`#FF4D2E`) reserved for what needs attention: open priorities, tasks due today, overdue tasks, and switches that are on. Large counts use the dot-matrix Doto typeface, labels use Space Mono, and task text uses Space Grotesk. The fonts are subset and bundled under the SIL Open Font License; see `licenses/`. Tokens and shared components live in `Design.kt`, and tiles use the same palette.
+The interface uses an OLED-black background, a grey ramp, and one accent colour (`#F0282D`) reserved for what needs attention: open priorities, tasks due today, overdue tasks, and switches that are on. Large counts use the dot-matrix Doto typeface, labels use Space Mono, and task text uses Space Grotesk. The fonts are subset and bundled under the SIL Open Font License; see `licenses/`. Tokens and shared components live in `Design.kt`, and tiles use the same palette.
+
+The look follows Nothing's design language: a faint dot grid behind every screen, dot-matrix headlines and numbers, a Glyph-style ring of dots round the bezel that fills as tasks are completed (its leading dot turns red when something is overdue or a priority is open), dot meters on section rows, and dot-matrix pictograms for empty states. Tiles carry the same ring.
 
 Overdue tasks appear at the top of **Upcoming** and on the Deadlines tile.
 

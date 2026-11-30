@@ -14,10 +14,11 @@ import java.util.Locale
 
 // Same tokens as the app: OLED black, greys, and one accent for what needs attention.
 private val ink = 0xFFF2F2F2.toInt()
-private val muted = 0xFF9A9A9A.toInt()
-private val dim = 0xFF5E5E5E.toInt()
+private val muted = 0xFF8E8E8E.toInt()
+private val dim = 0xFF585858.toInt()
 private val night = 0xFF000000.toInt()
-private val panel = 0xFF121212.toInt()
+private val panel = 0xFF141414.toInt()
+private val unlit = 0xFF333333.toInt()
 private val shortDate = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val sectionPrefix = Regex("""^\d+\s*/\s*""")
 
@@ -38,6 +39,13 @@ internal class CraftTileLayout(
             kind == SurfaceKind.DEADLINE -> deadlines(list.overdue(today) + list.upcoming(today), today)
             else -> overview(list)
         }
+        val ring = list?.let { tasks ->
+            val sections = if (kind == SurfaceKind.PRIORITY) listOfNotNull(tasks.priority) else tasks.sections
+            val done = sections.sumOf { section -> section.tasks.count(Task::completed) }
+            val open = sections.sumOf { it.pending.size }
+            val flag = tasks.overdue(today).isNotEmpty() || (tasks.priority?.pending?.isNotEmpty() == true)
+            dotRing(if (done + open == 0) 0f else done.toFloat() / (done + open), flag)
+        }
         return Layout.Box.Builder()
             .setWidth(expand()).setHeight(expand())
             .setHorizontalAlignment(Layout.HORIZONTAL_ALIGN_CENTER)
@@ -46,8 +54,36 @@ internal class CraftTileLayout(
                 .setBackground(background(night, 0f))
                 .setClickable(Modifiers.Clickable.Builder().setId(kind.screen).setOnClick(launch).build())
                 .build())
+            .apply { ring?.let { addContent(it) } }
             .addContent(content)
             .build()
+    }
+
+    /** The Glyph-style ring of dots along the bezel, matching the app's home screen. */
+    private fun dotRing(progress: Float, flag: Boolean, dots: Int = 48): Layout.LayoutElement {
+        val lit = (progress.coerceIn(0f, 1f) * dots).toInt()
+        val step = 360f / dots
+        val arc = Layout.Arc.Builder().setAnchorAngle(androidx.wear.protolayout.DimensionBuilders.degrees(-step / 2))
+            .setAnchorType(Layout.ARC_ANCHOR_START)
+        for (index in 0 until dots) {
+            val color = when {
+                flag && index == lit.coerceAtMost(dots - 1) -> accent
+                index < lit -> ink
+                else -> unlit
+            }
+            arc.addContent(Layout.ArcLine.Builder()
+                .setLength(androidx.wear.protolayout.DimensionBuilders.degrees(0.6f))
+                .setThickness(dp(if (color == unlit) 2.4f else 3.2f))
+                .setColor(argb(color))
+                .setStrokeCap(Layout.StrokeCapProp.Builder().setValue(Layout.STROKE_CAP_ROUND).build())
+                .build())
+            arc.addContent(Layout.ArcSpacer.Builder()
+                .setLength(androidx.wear.protolayout.DimensionBuilders.degrees(step - 0.6f))
+                .setThickness(dp(3.2f)).build())
+        }
+        return Layout.Box.Builder().setWidth(expand()).setHeight(expand())
+            .setModifiers(Modifiers.Modifiers.Builder().setPadding(padding(3f, 3f)).build())
+            .addContent(arc.build()).build()
     }
 
     private fun priority(tasks: List<Task>): Layout.LayoutElement {

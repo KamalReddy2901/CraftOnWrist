@@ -295,15 +295,23 @@ class MainActivity : ComponentActivity() {
                         val activeScreen = screen == route.value
                         if (activeScreen) SideEffect { dragInProgress = drag.lift != null }
                         fun isChecked(task: Task) = !task.pending || task.id in recentCompletions
+                        val ring: (@Composable () -> Unit)? = if (screen == "home" && tasks != null) {
+                            {
+                                val done = tasks.sections.sumOf { section -> section.tasks.count(Task::completed) }
+                                val total = done + tasks.pendingCount
+                                GlyphRing(if (total == 0) 0f else done.toFloat() / total,
+                                    flag = tasks.overdue(today.value).isNotEmpty() || (tasks.priority?.pending?.isNotEmpty() == true))
+                            }
+                        } else null
                         WatchList(drag, rows, editingEnabled && activeScreen,
-                            savingOrder = groups.any { it.id == pendingMove?.sectionId }, onDrop = { submit(it) }) {
+                            savingOrder = groups.any { it.id == pendingMove?.sectionId }, onDrop = { submit(it) }, ring = ring) {
                             when {
                                 screen == "home" -> {
                                     item {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Kicker(if (sampleActive) "Demo · Things to do" else "Things to do")
                                             if (tasks != null) {
-                                                Figure(tasks.pendingCount.toString(), size = 76)
+                                                Figure(tasks.pendingCount.toString(), size = 80)
                                                 val priorityOpen = tasks.priority?.pending?.size ?: 0
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                                     Kicker("Open", Tone.muted)
@@ -337,14 +345,19 @@ class MainActivity : ComponentActivity() {
                                                 valueColor = if (late.isNotEmpty()) Tone.accent else Tone.muted,
                                             ) { route.value = "deadlines" }
                                         }
-                                        if (tasks.pendingCount == 0) item { Note("All caught up.") }
+                                        if (tasks.pendingCount == 0) item { EmptyState(checkGlyph, "All caught up") }
                                         if (tasks.sections.isNotEmpty()) item { Kicker("Sections", modifier = Modifier.padding(top = 6.dp)) }
                                         tasks.sections.forEach { section ->
                                             item(key = section.id) {
                                                 val (index, name) = splitSectionName(section.name)
                                                 val open = section.pending.size
+                                                val done = section.tasks.count(Task::completed)
+                                                val due = section.pending.count { it.isDue(today.value) }
                                                 ListRow(name, index = index, value = open.toString(), mono = true,
                                                     flag = section.priority && open > 0,
+                                                    meter = if (open + done > 0) {
+                                                        { DotMeter(open, done, if (section.priority) open else due) }
+                                                    } else null,
                                                     valueColor = if (open == 0) Tone.dim else if (section.priority) Tone.accent else Tone.muted,
                                                 ) { route.value = "section/${section.id}" }
                                             }
@@ -434,7 +447,7 @@ class MainActivity : ComponentActivity() {
                                     val late = tasks?.overdue(today.value).orEmpty()
                                     val deadlines = tasks?.upcoming(today.value).orEmpty()
                                     if (late.isEmpty() && deadlines.isEmpty()) item {
-                                        Note(if (tasks == null) "Open Craft on Wrist to sync." else "Nothing scheduled.")
+                                        if (tasks == null) Note("Open Craft on Wrist to sync.") else EmptyState(emptyGlyph, "Nothing scheduled")
                                     }
                                     if (late.isNotEmpty()) item { GroupLabel("Overdue", Tone.accent) }
                                     late.forEach { task ->
@@ -484,7 +497,7 @@ class MainActivity : ComponentActivity() {
                                             pendingMove?.takeIf { it.sectionId == section.id }?.previewOrder(current) ?: current
                                         }
                                         val reorderable = visible.filter(Task::canReorder)
-                                        if (visible.isEmpty()) item { Note(if (showCompleted) "No tasks." else "Nothing open.", Tone.dim) }
+                                        if (visible.isEmpty()) item { EmptyState(if (showCompleted) emptyGlyph else checkGlyph, if (showCompleted) "No tasks" else "All done here") }
                                         visible.forEach { task ->
                                             item(key = task.id) {
                                                 val lifted = drag.lift?.row?.task?.id == task.id
@@ -540,8 +553,10 @@ class MainActivity : ComponentActivity() {
                                             Column(horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 val urgent = task.isDue(today.value)
-                                                Kicker(countdown(date, today.value), if (urgent) Tone.accent else Tone.ink)
-                                                Kicker(date.format(dayFormat), Tone.dim)
+                                                val late = today.value.toEpochDay() - date.toEpochDay()
+                                                Figure(if (late > 0 && task.pending) "${late}d late" else countdown(date, today.value),
+                                                    if (urgent) Tone.accent else Tone.ink, size = 30)
+                                                Kicker(date.format(dayFormat), Tone.muted)
                                             }
                                         } }
                                         if (editable && task.canChangeCompletion) item {
@@ -575,7 +590,7 @@ class MainActivity : ComponentActivity() {
             if (sync.snapshot != null) item { Kicker("Showing cached tasks") }
         }
         sync.snapshot?.let { snapshot -> item { Kicker("Synced ${syncFormat.format(snapshot.synced)}", modifier = Modifier.padding(top = 4.dp)) } }
-        if (sync.snapshot == null && sync.connected && sync.error == null) item { Kicker("Syncing…") }
+        if (sync.snapshot == null && sync.connected && sync.error == null) item { Working("Syncing") }
     }
 }
 
@@ -591,6 +606,14 @@ private fun TaskList.apply(change: TaskEdit) = TaskList(sections.map { section -
         is TaskEdit.Move -> if (section.id == change.sectionId) section.copy(tasks = change.previewOrder(section.tasks)) else section
     }
 })
+
+@Composable
+private fun EmptyState(glyph: List<String>, text: String) =
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DotGlyph(glyph, cell = 5)
+        Kicker(text, Tone.muted)
+    }
 
 @Composable
 private fun GroupLabel(text: String, color: Color = Tone.muted) =
@@ -629,6 +652,7 @@ private fun WatchList(
     reorderEnabled: Boolean,
     savingOrder: Boolean,
     onDrop: (TaskEdit.Move) -> Unit,
+    ring: (@Composable () -> Unit)? = null,
     content: ScalingLazyListScope.() -> Unit,
 ) {
     val state = rememberScalingLazyListState(initialCenterItemIndex = 0)
@@ -664,7 +688,7 @@ private fun WatchList(
                 drop(move)
             },
         )
-        Box(Modifier.fillMaxSize().background(Tone.black).clipToBounds().then(gesture).drawWithContent {
+        Box(Modifier.fillMaxSize().background(Tone.black).dotGrid().clipToBounds().then(gesture).drawWithContent {
             drawContent()
             val move = drag.target ?: return@drawWithContent
             val anchor = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == move.siblingId }
@@ -684,6 +708,7 @@ private fun WatchList(
                 autoCentering = null,
                 content = content,
             )
+            ring?.invoke()
             if (savingOrder) {
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).zIndex(2f)
                     .background(Tone.raised, RoundedCornerShape(20.dp))
