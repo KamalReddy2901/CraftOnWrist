@@ -49,7 +49,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -90,17 +95,10 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val background = Color(0xFF070B14)
-private val surface = Color(0xFF0B1020)
-private val ink = Color(0xFFF8FAFC)
-private val muted = Color(0xFFA6B1CB)
-private val violet = Color(0xFFA49BFF)
-private val pink = Color(0xFFFF7895)
-private val mint = Color(0xFF71DEB5)
-private val rounded = FontFamily(android.graphics.Typeface.create("google-sans", android.graphics.Typeface.NORMAL))
 private val dayFormat = DateTimeFormatter.ofPattern("EEE, d MMM uuuu", Locale.ENGLISH)
-private val shortDayFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-private val shortYearFormat = DateTimeFormatter.ofPattern("d MMM yy", Locale.ENGLISH)
+private val weekdayFormat = DateTimeFormatter.ofPattern("EEE d\u00A0MMM", Locale.ENGLISH)
+private val shortDayFormat = DateTimeFormatter.ofPattern("d\u00A0MMM", Locale.ENGLISH)
+private val shortYearFormat = DateTimeFormatter.ofPattern("d\u00A0MMM\u00A0yy", Locale.ENGLISH)
 private val syncFormat = DateTimeFormatter.ofPattern("d MMM · HH:mm 'IST'", Locale.ENGLISH).withZone(craftZone)
 
 class MainActivity : ComponentActivity() {
@@ -188,12 +186,18 @@ class MainActivity : ComponentActivity() {
         val displayPreferences = remember { getSharedPreferences("display", MODE_PRIVATE) }
         var showCompleted by remember { mutableStateOf(displayPreferences.getBoolean("completed", false)) }
         var demo by rememberSaveable { mutableStateOf(false) }
+        var demoTasks by remember { mutableStateOf(sample.reorderable()) }
         var prefs by remember { mutableStateOf(ReminderSettings.load(this)) }
         var formError by remember { mutableStateOf<String?>(null) }
         var pendingMove by remember { mutableStateOf<TaskEdit.Move?>(null) }
         var dragInProgress by remember { mutableStateOf(false) }
         var editInFlight by remember { mutableStateOf(false) }
-        val editable = sync.connected && sync.snapshot != null
+        var completionFlash by remember { mutableIntStateOf(0) }
+        var connectUrl by remember { mutableStateOf("") }
+        var connectToken by remember { mutableStateOf("") }
+        val haptics = LocalHapticFeedback.current
+        val sampleActive = demo && !sync.connected && sync.snapshot == null
+        val editable = (sync.connected && sync.snapshot != null) || sampleActive
         val editingEnabled = editable && !sync.busy && !editInFlight
         val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             notificationsReady.value = reminderNotificationsEnabled(this)
@@ -202,8 +206,7 @@ class MainActivity : ComponentActivity() {
                 checkReminders(this)
             }
         }
-        val sampleActive = demo && !sync.connected && sync.snapshot == null
-        val tasks = sync.snapshot?.tasks ?: if (sampleActive) sample else null
+        val tasks = sync.snapshot?.tasks ?: if (sampleActive) demoTasks else null
         val screen = route.value
         var recentCompletions by remember(screen) { mutableStateOf(emptySet<String>()) }
         val listPositions = rememberSaveableStateHolder()
@@ -216,6 +219,16 @@ class MainActivity : ComponentActivity() {
             route.value = "task/${task.id}"
         }
         fun submit(change: TaskEdit) {
+            if (sampleActive) {
+                // The demo edits its sample list in memory so every interaction can be tried before connecting.
+                (change as? TaskEdit.SetCompleted)?.takeIf { it.completed }?.let {
+                    recentCompletions += it.taskId
+                    completionFlash++
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                }
+                demoTasks = demoTasks.apply(change)
+                return
+            }
             if (!editingEnabled || editInFlight) return
             editInFlight = true
             pendingMove = change as? TaskEdit.Move
@@ -226,9 +239,14 @@ class MainActivity : ComponentActivity() {
                 try {
                     val error = craftStore.edit(change)
                     if (error != null) {
+                        haptics.performHapticFeedback(HapticFeedbackType.Reject)
                         Toast.makeText(this@MainActivity, error, Toast.LENGTH_LONG).show()
                     } else {
                         confirmed = true
+                        if (completion?.completed == true) {
+                            completionFlash++
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        }
                         checkReminders(this@MainActivity)
                     }
                 } finally {
@@ -254,14 +272,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        MaterialTheme(colorScheme = ColorScheme(background = background, surfaceContainer = surface, onBackground = ink,
-            onSurface = ink, primary = violet)) {
-            AppScaffold(containerColor = background) {
+        MaterialTheme(colorScheme = ColorScheme(background = Tone.black, surfaceContainer = Tone.surface,
+            onBackground = Tone.ink, onSurface = Tone.ink, primary = Tone.ink, onPrimary = Tone.black,
+            error = Tone.signal, onSurfaceVariant = Tone.muted)) {
+            AppScaffold(containerColor = Tone.black) {
                 AnimatedContent(targetState = screen, transitionSpec = {
                     if (initialState == "connect" || targetState == "connect") {
                         EnterTransition.None togetherWith ExitTransition.None
                     } else {
-                        fadeIn(tween(180)) togetherWith fadeOut(tween(110))
+                        fadeIn(tween(Motion.SCREEN, easing = Motion.ease)) togetherWith
+                            fadeOut(tween(Motion.STANDARD, easing = Motion.ease))
                     }
                 }, label = "Watch navigation") { screen ->
                     listPositions.SaveableStateProvider(screen) {
@@ -288,92 +308,132 @@ class MainActivity : ComponentActivity() {
                             groups.flatMap { section ->
                                 val candidates = section.visibleTasks(showCompleted, recentCompletions).filter(Task::canReorder)
                                 if (candidates.size < 2) emptyList() else candidates.map { task ->
-                                    DraggableTask(task, section.id, section.accent, section.taskMetadata(task, today.value))
+                                    DraggableTask(task, section.id, Tone.ink, section.taskMetadata(task, today.value))
                                 }
                             }.associateBy { it.task.id }
                         } else emptyMap()
                         val activeScreen = screen == route.value
                         if (activeScreen) SideEffect { dragInProgress = drag.lift != null }
+                        fun isChecked(task: Task) = !task.pending || task.id in recentCompletions
+                        // The Glyph ring shows progress for whatever the screen lists: everything on home, the group elsewhere.
+                        val ringSections = if (screen == "home") tasks?.sections else groups.takeIf { it.isNotEmpty() }
+                        val ring: (@Composable () -> Unit)? = ringSections?.let { sections ->
+                            {
+                                val done = sections.sumOf { section -> section.tasks.count(Task::completed) }
+                                val total = done + sections.sumOf { it.pending.size }
+                                GlyphRing(if (total == 0) 0f else done.toFloat() / total,
+                                    overdue = sections.any { section -> section.pending.any { it.isOverdue(today.value) } },
+                                    flash = completionFlash)
+                            }
+                        }
+                        val taskOnScreen = if (screen.startsWith("task/"))
+                            tasks?.sections?.flatMap { it.tasks }?.firstOrNull { it.id == screen.substringAfter('/') } else null
+                        val edgeAction: (@Composable BoxScope.() -> Unit)? = when {
+                            screen == "home" && !sync.connected -> { { Edge("Connect") { route.value = "connect" } } }
+                            screen == "home" -> { {
+                                Edge(if (sync.busy) "Syncing" else "Sync", enabled = !sync.busy) {
+                                    scope.launch { craftStore.refresh(force = true); checkReminders(this@MainActivity) }
+                                }
+                            } }
+                            screen == "connect" -> { {
+                                Edge("Save", enabled = connectUrl.isNotBlank() && !sync.busy) {
+                                    formError = null
+                                    scope.launch {
+                                        try {
+                                            craftStore.configure(connectUrl, connectToken)
+                                            connectUrl = ""
+                                            connectToken = ""
+                                            activateSchedules()
+                                            route.value = "home"
+                                        } catch (_: Exception) {
+                                            formError = "Enter a valid Craft API URL and key."
+                                        }
+                                    }
+                                }
+                            } }
+                            taskOnScreen != null && editable && taskOnScreen.canChangeCompletion -> { {
+                                Edge(if (taskOnScreen.pending) "Complete" else "Reopen", enabled = editingEnabled) {
+                                    submit(TaskEdit.SetCompleted(taskOnScreen.id, taskOnScreen.pending))
+                                }
+                            } }
+                            else -> null
+                        }
                         WatchList(drag, rows, editingEnabled && activeScreen,
-                            savingOrder = groups.any { it.id == pendingMove?.sectionId }, onDrop = { submit(it) }) {
+                            savingOrder = groups.any { it.id == pendingMove?.sectionId }, onDrop = { submit(it) },
+                            ring = ring, edgeButton = edgeAction) {
                             when {
                                 screen == "home" -> {
                                     item {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Label("CRAFT ON WRIST", if (sampleActive) violet else muted)
+                                            Kicker(if (sampleActive) "Demo · Things to do" else "Things to do")
                                             if (tasks != null) {
-                                                Text(tasks.pendingCount.toString(), color = ink, fontFamily = rounded,
-                                                    fontSize = 45.sp, fontWeight = FontWeight.Bold, lineHeight = 49.sp)
-                                                Text("pending tasks", fontSize = 12.sp, color = muted)
+                                                Figure(tasks.pendingCount.toString(), size = 64)
+                                                val priorityOpen = tasks.priority?.pending?.size ?: 0
+                                                Kicker(if (priorityOpen > 0) "Open · $priorityOpen priority" else "Open")
                                             } else {
-                                                Heading("Things to do")
+                                                Spacer(Modifier.height(6.dp))
+                                                Title("Craft on Wrist")
+                                                Spacer(Modifier.height(2.dp))
+                                                Note("Craft tasks, on your wrist.")
                                             }
                                         }
                                     }
-                                    if (sampleActive) item { Note("Demo data", violet) }
                                     if (tasks != null) {
+                                        val late = tasks.overdue(today.value)
+                                        val next = tasks.upcoming(today.value)
                                         item {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Action("All tasks", Modifier.weight(1f), accent = violet) { route.value = "all" }
-                                                Action("Settings", Modifier.weight(1f)) { route.value = "settings" }
-                                            }
+                                            val first = late.firstOrNull() ?: next.firstOrNull()
+                                            ListRow("Upcoming", value = (late.size + next.size).toString(),
+                                                subtitle = first?.let { task ->
+                                                    val date = requireNotNull(task.date)
+                                                    val late = today.value.toEpochDay() - date.toEpochDay()
+                                                    "${if (late > 0) "${late}d late" else countdown(date, today.value)} · ${task.title}"
+                                                },
+                                                valueColor = if (late.isNotEmpty()) Tone.signal else Tone.muted,
+                                            ) { route.value = "deadlines" }
                                         }
-                                        if (tasks.pendingCount == 0) item { Note("You’re all caught up.") }
+                                        if (tasks.pendingCount == 0) item { EmptyState(checkGlyph, "All caught up") }
+                                        if (tasks.sections.isNotEmpty()) item { Kicker("Sections", modifier = Modifier.padding(top = 6.dp)) }
                                         tasks.sections.forEach { section ->
                                             item(key = section.id) {
-                                                Action(section.name, value = section.pending.size.toString(), accent = section.accent,
-                                                    mono = true) { route.value = "section/${section.id}" }
+                                                val (index, name) = splitSectionName(section.name)
+                                                val open = section.pending.size
+                                                val done = section.tasks.count(Task::completed)
+                                                ListRow(name, index = index, value = open.toString(),
+                                                    meter = if (open + done > 0) {
+                                                        { DotMeter(open, done, section.pending.count { it.isOverdue(today.value) }) }
+                                                    } else null,
+                                                    valueColor = if (open == 0) Tone.faint else Tone.ink,
+                                                ) { route.value = "section/${section.id}" }
                                             }
                                         }
+                                        item { ListRow("All tasks", value = tasks.pendingCount.toString()) { route.value = "all" } }
                                     }
-                                    if (!sync.connected) {
-                                        item { Action("Connect Craft", accent = violet) { route.value = "connect" } }
-                                        if (tasks == null && !sync.busy) item { Action("Preview demo") { demo = true } }
-                                    } else {
-                                        item { Action(if (sync.busy) "Syncing…" else "Refresh", enabled = !sync.busy) {
-                                            scope.launch { craftStore.refresh(force = true); checkReminders(this@MainActivity) }
-                                        } }
+                                    if (!sync.connected && tasks == null && !sync.busy) {
+                                        item { Pill("Preview demo", Modifier.fillMaxWidth()) { demo = true } }
                                     }
+                                    item { ListRow("Settings") { route.value = "settings" } }
                                     status(sync)
-                                    if (tasks == null) item { Action("Settings") { route.value = "settings" } }
                                 }
                                 screen == "connect" -> {
-                                    item { Heading("Connect Craft") }
-                                    item { Note("Select Things to do in Craft. Use Read and write to edit tasks.") }
-                                    item {
-                                        var url by remember { mutableStateOf("") }
-                                        var token by remember { mutableStateOf("") }
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            ConnectionField("API URL", url) { url = it }
-                                            ConnectionField("API key", token) { token = it }
-                                            Action("Save connection", accent = violet, enabled = url.isNotBlank() && !sync.busy) {
-                                                formError = null
-                                                scope.launch {
-                                                    try {
-                                                        craftStore.configure(url, token)
-                                                        activateSchedules()
-                                                        route.value = "home"
-                                                    } catch (_: Exception) {
-                                                        formError = "Enter a valid Craft API URL and key."
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    formError?.let { item { Note(it, pink) } }
-                                    item { Note("On a Mac, you can also use the local setup script.") }
+                                    item { Kicker("Connect Craft") }
+                                    item { Note("In Craft, add an API connection for Things to do. Choose Read and write to edit from the watch.") }
+                                    item { ConnectionField("API URL", connectUrl) { connectUrl = it } }
+                                    item { ConnectionField("API key", connectToken) { connectToken = it } }
+                                    formError?.let { item { Note(it, Tone.signal) } }
+                                    item { Kicker("Or run the Mac setup script") }
                                 }
                                 screen == "settings" -> {
-                                    item { Heading("Settings") }
-                                    item { Label("DISPLAY", violet) }
-                                    item { Action("Completed tasks", value = if (showCompleted) "On" else "Off") {
+                                    item { Kicker("Settings") }
+                                    item { GroupLabel("Display") }
+                                    item { SwitchRow("Completed tasks", showCompleted) {
                                         showCompleted = !showCompleted
                                         displayPreferences.edit().putBoolean("completed", showCompleted).apply()
                                     } }
-                                    item { Label("REMINDERS · IST", mint) }
+                                    item { GroupLabel("Reminders") }
                                     item {
                                         if (notificationsReady.value) {
-                                            Action("Test notification", accent = mint) {
+                                            Pill("Send test", Modifier.fillMaxWidth()) {
                                                 val sent = sendTestReminder(this@MainActivity)
                                                 notificationsReady.value = reminderNotificationsEnabled(this@MainActivity)
                                                 Toast.makeText(this@MainActivity,
@@ -381,7 +441,7 @@ class MainActivity : ComponentActivity() {
                                                     Toast.LENGTH_SHORT).show()
                                             }
                                         } else {
-                                            Action("Allow notifications", accent = mint) {
+                                            Pill("Allow notifications", Modifier.fillMaxWidth(), primary = true) {
                                                 if (Build.VERSION.SDK_INT >= 33 &&
                                                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                                                     android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -394,26 +454,41 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
-                                    item { Action("Morning briefing", value = onOff(prefs.briefing)) { saveSettings(prefs.copy(briefing = !prefs.briefing)) } }
-                                    item { Action("Day before", value = onOff(prefs.dayBefore)) { saveSettings(prefs.copy(dayBefore = !prefs.dayBefore)) } }
-                                    item { Action("Scheduled day", value = onOff(prefs.sameDay)) { saveSettings(prefs.copy(sameDay = !prefs.sameDay)) } }
-                                    item { Action("Unfinished priority", value = onOff(prefs.priority)) { saveSettings(prefs.copy(priority = !prefs.priority)) } }
+                                    item { SwitchRow("Morning briefing", prefs.briefing) { saveSettings(prefs.copy(briefing = !prefs.briefing)) } }
+                                    item { SwitchRow("Day before", prefs.dayBefore) { saveSettings(prefs.copy(dayBefore = !prefs.dayBefore)) } }
+                                    item { SwitchRow("On the day", prefs.sameDay) { saveSettings(prefs.copy(sameDay = !prefs.sameDay)) } }
+                                    item { SwitchRow("Open priorities", prefs.priority) { saveSettings(prefs.copy(priority = !prefs.priority)) } }
                                     item {
-                                        Action("Reminder time", subtitle = "%02d:%02d IST".format(Locale.ENGLISH, prefs.hour, prefs.minute),
-                                            accent = mint) { route.value = "reminder-time" }
+                                        ListRow("Time", value = "%02d:%02d".format(Locale.ENGLISH, prefs.hour, prefs.minute),
+                                            subtitle = "IST", valueColor = Tone.ink) { route.value = "reminder-time" }
                                     }
-                                    item { Label("CRAFT CONNECTION", violet) }
-                                    item { Action(if (sync.connected) "Change Craft connection" else "Connect Craft") { route.value = "connect" } }
+                                    item { GroupLabel("Craft") }
+                                    item { ListRow(if (sync.connected) "Change connection" else "Connect Craft") { route.value = "connect" } }
                                 }
                                 screen == "deadlines" -> {
-                                    item { Heading("Upcoming") }
-                                    val deadlines = tasks?.upcoming(today.value)
-                                    if (deadlines.isNullOrEmpty()) item { Note(if (tasks == null) "Open Craft on Wrist to sync." else "No upcoming deadlines.") }
-                                    deadlines?.forEach { task ->
+                                    item { Kicker("Upcoming") }
+                                    val late = tasks?.overdue(today.value).orEmpty()
+                                    val deadlines = tasks?.upcoming(today.value).orEmpty()
+                                    if (late.isEmpty() && deadlines.isEmpty()) item {
+                                        if (tasks == null) Note("Open Craft on Wrist to sync.") else EmptyState(emptyGlyph, "Nothing scheduled")
+                                    }
+                                    if (late.isNotEmpty()) item { GroupLabel("Overdue") }
+                                    late.forEach { task ->
                                         item(key = task.id) {
-                                            TaskRow(task, pink, countdown(requireNotNull(task.date), today.value),
-                                                editable, editingEnabled, onToggle = { submit(TaskEdit.SetCompleted(task.id, task.pending)) }
-                                            ) { openTask(task) }
+                                            val date = requireNotNull(task.date)
+                                            val days = today.value.toEpochDay() - date.toEpochDay()
+                                            TaskRow(task, "${days}d late · ${date.format(shortDayFormat)}", editable, editingEnabled,
+                                                overdue = true, checked = isChecked(task),
+                                                onToggle = { submit(TaskEdit.SetCompleted(task.id, task.pending)) }) { openTask(task) }
+                                        }
+                                    }
+                                    if (late.isNotEmpty() && deadlines.isNotEmpty()) item { GroupLabel("Next") }
+                                    deadlines.forEach { task ->
+                                        item(key = task.id) {
+                                            val date = requireNotNull(task.date)
+                                            TaskRow(task, "${countdown(date, today.value)} · ${date.format(shortDayFormat)}",
+                                                editable, editingEnabled, checked = isChecked(task),
+                                                onToggle = { submit(TaskEdit.SetCompleted(task.id, task.pending)) }) { openTask(task) }
                                         }
                                     }
                                     status(sync)
@@ -422,19 +497,30 @@ class MainActivity : ComponentActivity() {
                                     item {
                                         val section = groups.firstOrNull()
                                         when {
-                                            screen == "all" -> Heading("All tasks")
-                                            section == null -> Heading(if (screen == "priority") "Priority" else "Section")
-                                            else -> Heading(section.name, accent = section.accent, monospace = true)
+                                            screen == "all" -> Kicker("All tasks")
+                                            section == null -> Kicker(if (screen == "priority") "Priority" else "Section")
+                                            else -> {
+                                                val (index, name) = splitSectionName(section.name)
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Kicker(index?.let { "Section $it" } ?: if (section.priority) "Priority" else "Section",
+                                                        Tone.muted)
+                                                    Title(name)
+                                                }
+                                            }
                                         }
                                     }
                                     if (groups.isEmpty()) item { Note(if (tasks == null) "Open Craft on Wrist to sync." else "Section unavailable.") }
                                     groups.forEach { section ->
-                                        if (screen == "all") item { Label(section.name, section.accent) }
+                                        if (screen == "all") item {
+                                            val (index, name) = splitSectionName(section.name)
+                                            GroupLabel(listOfNotNull(index, name).joinToString("  "),
+                                                Tone.muted)
+                                        }
                                         val visible = section.visibleTasks(showCompleted, recentCompletions).let { current ->
                                             pendingMove?.takeIf { it.sectionId == section.id }?.previewOrder(current) ?: current
                                         }
                                         val reorderable = visible.filter(Task::canReorder)
-                                        if (visible.isEmpty()) item { Note("No ${if (showCompleted) "" else "pending "}tasks.") }
+                                        if (visible.isEmpty()) item { EmptyState(if (showCompleted) emptyGlyph else checkGlyph, if (showCompleted) "No tasks" else "All done here") }
                                         visible.forEach { task ->
                                             item(key = task.id) {
                                                 val lifted = drag.lift?.row?.task?.id == task.id
@@ -455,8 +541,9 @@ class MainActivity : ComponentActivity() {
                                                         },
                                                     )
                                                 } else emptyList()
-                                                TaskRow(task, section.accent, section.taskMetadata(task, today.value), editable, editingEnabled,
-                                                    modifier = Modifier.alpha(if (lifted) 0.25f else 1f),
+                                                TaskRow(task, section.taskMetadata(task, today.value), editable, editingEnabled,
+                                                    modifier = Modifier.alpha(if (lifted) 0.2f else 1f),
+                                                    overdue = task.isOverdue(today.value), checked = isChecked(task),
                                                     showGrip = task.id in rows, accessibilityMoves = accessibilityMoves,
                                                     onToggle = { submit(TaskEdit.SetCompleted(task.id, task.pending)) },
                                                 ) { openTask(task) }
@@ -467,7 +554,8 @@ class MainActivity : ComponentActivity() {
                                 }
                                 screen.startsWith("task/") -> {
                                     val task = tasks?.sections?.flatMap { it.tasks }?.firstOrNull { it.id == screen.substringAfter('/') }
-                                    item { Label("TASK DETAILS", violet) }
+                                    val home = tasks?.sections?.firstOrNull { section -> section.tasks.any { it.id == task?.id } }
+                                    item { Kicker(home?.let { splitSectionName(it.name).second } ?: "Task") }
                                     if (task == null) item {
                                         Note(when {
                                             tasks != null -> "This task is no longer available."
@@ -477,29 +565,29 @@ class MainActivity : ComponentActivity() {
                                     } else {
                                         task.title.chunkedForWatch().forEach { part ->
                                             item {
-                                                Text(part, color = if (task.pending) ink else muted, fontFamily = rounded,
-                                                    fontSize = 20.sp, lineHeight = 25.sp,
+                                                Text(part, color = if (task.pending) Tone.ink else Tone.muted, fontFamily = Type.sans,
+                                                    fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 21.sp,
+                                                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
                                                     textDecoration = if (task.completed) TextDecoration.LineThrough else null)
                                             }
                                         }
-                                        if (!task.pending) item { Note(if (task.state == "canceled" || task.state == "cancelled") "Cancelled" else "Completed") }
+                                        if (!task.pending) item { Kicker(if (task.state == "canceled" || task.state == "cancelled") "Cancelled" else "Done", Tone.muted) }
                                         task.date?.let { date -> item {
                                             Column(horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Label(countdown(date, today.value), pink)
-                                                Note(date.format(dayFormat))
+                                                val late = today.value.toEpochDay() - date.toEpochDay()
+                                                val overdue = late > 0 && task.pending
+                                                Figure(if (overdue) "${late}d late" else countdown(date, today.value),
+                                                    if (overdue) Tone.signal else Tone.ink, size = 32)
+                                                Kicker(date.format(dayFormat))
                                             }
                                         } }
-                                        if (editable && task.canChangeCompletion) item {
-                                            Action(if (task.pending) "Mark complete" else "Reopen task",
-                                                accent = mint, enabled = editingEnabled) {
-                                                submit(TaskEdit.SetCompleted(task.id, task.pending))
-                                            }
-                                        }
                                         task.links.forEachIndexed { index, url ->
                                             item {
-                                                if (Uri.parse(url).scheme in listOf("http", "https", "block")) {
-                                                    Action("Open link ${index + 1}", subtitle = Uri.parse(url).host, accent = violet) { openLink(url) }
+                                                val uri = Uri.parse(url)
+                                                if (uri.scheme in listOf("http", "https", "block")) {
+                                                    ListRow(if (task.links.size > 1) "Open link ${index + 1}" else "Open link",
+                                                        subtitle = uri.host ?: "Craft", value = "↗") { openLink(url) }
                                                 } else Note(url)
                                             }
                                         }
@@ -515,13 +603,47 @@ class MainActivity : ComponentActivity() {
 
     private fun ScalingLazyListScope.status(sync: SyncState) {
         sync.error?.let { error ->
-            item { Note(error, pink) }
-            if (sync.snapshot != null) item { Note("Showing cached tasks") }
+            item { Note(error, Tone.ink) }
+            if (sync.snapshot != null) item { Kicker("Showing cached tasks") }
         }
-        sync.snapshot?.let { snapshot -> item { Note("Synced ${syncFormat.format(snapshot.synced)}") } }
-        if (sync.snapshot == null && sync.connected && sync.error == null) item { Note("Syncing tasks…") }
+        sync.snapshot?.let { snapshot -> item { Kicker("Synced ${syncFormat.format(snapshot.synced)}", modifier = Modifier.padding(top = 4.dp)) } }
+        if (sync.snapshot == null && sync.connected && sync.error == null) item { Working("Syncing") }
     }
 }
+
+private fun TaskList.reorderable() = TaskList(sections.map { section ->
+    section.copy(tasks = section.tasks.map { it.copy(canReorder = true) })
+})
+
+private fun TaskList.apply(change: TaskEdit) = TaskList(sections.map { section ->
+    when (change) {
+        is TaskEdit.SetCompleted -> section.copy(tasks = section.tasks.map {
+            if (it.id == change.taskId) it.copy(state = if (change.completed) "done" else "todo") else it
+        })
+        is TaskEdit.Move -> if (section.id == change.sectionId) section.copy(tasks = change.previewOrder(section.tasks)) else section
+    }
+})
+
+@Composable
+private fun EmptyState(glyph: List<String>, text: String) =
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DotGlyph(glyph, cell = 5)
+        Kicker(text, Tone.muted)
+    }
+
+@Composable
+private fun GroupLabel(text: String, color: Color = Tone.muted) =
+    Kicker(text, color, Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp))
+
+private fun Task.isOverdue(today: LocalDate) = pending && date != null && date < today
+
+@Composable
+private fun BoxScope.Edge(text: String, enabled: Boolean = true, click: () -> Unit) =
+    EdgeButton(onClick = click, enabled = enabled, buttonSize = EdgeButtonSize.Small,
+        colors = ButtonDefaults.buttonColors(containerColor = Tone.ink, contentColor = Tone.black)) {
+        Text(text, fontFamily = Type.sans, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+    }
 
 private fun String.chunkedForWatch(): List<String> {
     if (length <= 80) return listOf(this)
@@ -536,19 +658,15 @@ private fun String.chunkedForWatch(): List<String> {
     return result
 }
 
-private fun onOff(value: Boolean) = if (value) "On" else "Off"
-
-private val Section.accent get() = runCatching { lerp(Color(android.graphics.Color.parseColor(color)), ink, 0.34f) }
-    .getOrDefault(muted)
-
 private fun Section.visibleTasks(showCompleted: Boolean, recentCompletions: Set<String>) =
     if (showCompleted) tasks else tasks.filter { it.pending || it.id in recentCompletions }
 
 private fun Section.taskMetadata(task: Task, today: LocalDate) = task.date?.let { date ->
-    if (deadline) {
-        val format = if (date.year == today.year) shortDayFormat else shortYearFormat
-        "${countdown(date, today)} · ${date.format(format)}"
-    } else date.format(dayFormat)
+    val format = if (date.year == today.year) shortDayFormat else shortYearFormat
+    val late = today.toEpochDay() - date.toEpochDay()
+    if (late > 0) "${late}d late · ${date.format(format)}"
+    else if (deadline || date <= today.plusDays(1)) "${countdown(date, today)} · ${date.format(format)}"
+    else date.format(weekdayFormat)
 }
 
 @Composable
@@ -558,6 +676,8 @@ private fun WatchList(
     reorderEnabled: Boolean,
     savingOrder: Boolean,
     onDrop: (TaskEdit.Move) -> Unit,
+    ring: (@Composable () -> Unit)? = null,
+    edgeButton: (@Composable BoxScope.() -> Unit)? = null,
     content: ScalingLazyListScope.() -> Unit,
 ) {
     val state = rememberScalingLazyListState(initialCenterItemIndex = 0)
@@ -583,193 +703,59 @@ private fun WatchList(
         }
     }
 
-    val padding = PaddingValues(start = 17.dp, end = 17.dp, top = 38.dp, bottom = 40.dp)
-    ScreenScaffold(scrollState = state, contentPadding = padding) { contentPadding ->
+    // Side margins scale with the screen (about 5 % each side), so 192 dp watches keep their rows inside the circle.
+    val side = (LocalConfiguration.current.screenWidthDp * 0.052f).dp
+    val padding = PaddingValues(start = side, end = side, top = 34.dp, bottom = if (edgeButton == null) 44.dp else 12.dp)
+    val body: @Composable BoxScope.(PaddingValues) -> Unit = { contentPadding ->
         val gesture = if (rows.isEmpty()) Modifier else Modifier.holdToReorder(
             state, drag, { currentRows }, { canReorder },
             onLift = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
             onDrop = { move ->
-                haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
                 drop(move)
             },
         )
-        Box(Modifier.fillMaxSize().clipToBounds().then(gesture).drawWithContent {
+        Box(Modifier.fillMaxSize().background(Tone.black).clipToBounds().then(gesture).drawWithContent {
             drawContent()
             val move = drag.target ?: return@drawWithContent
             val anchor = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == move.siblingId }
                 ?: return@drawWithContent
-            val accent = rows[move.siblingId]?.accent ?: violet
             val y = size.height / 2f + anchor.offset + (if (move.before) -1 else 1) * (anchor.size / 2f + 2.dp.toPx())
             if (y in 30.dp.toPx()..(size.height - 24.dp.toPx())) {
                 val inset = if (y in size.height * 0.27f..size.height * 0.73f) 25.dp.toPx() else 42.dp.toPx()
-                drawLine(accent, Offset(inset, y), Offset(size.width - inset, y),
-                    strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(Tone.ink, Offset(inset, y), Offset(size.width - inset, y),
+                    strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
             }
         }) {
+            ring?.invoke()
             ScalingLazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = state,
                 contentPadding = contentPadding,
-                verticalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 autoCentering = null,
                 content = content,
             )
             if (savingOrder) {
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).zIndex(2f)
-                    .background(surface, RoundedCornerShape(20.dp))
-                    .border(1.dp, violet.copy(alpha = 0.40f), RoundedCornerShape(20.dp))
-                    .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                    Note("Saving order…", ink)
+                    .background(Tone.surfaceHigh, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Working("Saving order")
                 }
             }
             drag.lift?.let { active ->
                 Box(Modifier.align(Alignment.TopCenter).zIndex(1f)
                     .offset { IntOffset(0, (active.centerY - active.rowHeight / 2f).roundToInt()) }
-                    .padding(horizontal = 17.dp).clearAndSetSemantics { }) {
-                    TaskRow(active.row.task, active.row.accent, active.row.metadata,
+                    .padding(horizontal = side).clearAndSetSemantics { }) {
+                    TaskRow(active.row.task, active.row.metadata,
                         editable = true, editingEnabled = false, lifted = true, showGrip = true, onToggle = {}, click = {})
                 }
             }
         }
     }
-}
-
-@Composable
-private fun Heading(text: String, accent: Color = ink, monospace: Boolean = false) =
-    Text(text, fontFamily = if (monospace) FontFamily.Monospace else rounded, fontWeight = FontWeight.Bold,
-        fontSize = if (monospace) 19.sp else 22.sp, lineHeight = 24.sp, color = accent, textAlign = TextAlign.Center)
-
-@Composable
-private fun Label(text: String, color: Color) = Text(text, color = color, fontFamily = FontFamily.Monospace,
-    fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, textAlign = TextAlign.Center)
-
-@Composable
-private fun Note(text: String, color: Color = muted) =
-    Text(text, color = color, fontSize = 12.sp, lineHeight = 15.sp, textAlign = TextAlign.Center)
-
-@Composable
-private fun Action(
-    text: String, modifier: Modifier = Modifier, value: String? = null, subtitle: String? = null,
-    accent: Color = muted, enabled: Boolean = true, mono: Boolean = false, click: () -> Unit,
-) {
-    val shape = RoundedCornerShape(19.dp)
-    val haptics = LocalHapticFeedback.current
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
-            .background(lerp(surface, accent, 0.08f)).border(1.dp, accent.copy(alpha = 0.18f), shape)
-            .alpha(if (enabled) 1f else 0.5f)
-            .clickable(enabled = enabled, role = Role.Button) {
-                haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                click()
-            }
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(text, fontFamily = if (mono) FontFamily.Monospace else rounded,
-                fontWeight = FontWeight.SemiBold, color = if (mono) accent else ink,
-                fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            subtitle?.let { Text(it, color = accent, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        }
-        if (value != null) Text(value, fontFamily = FontFamily.Monospace, color = accent, fontSize = 13.sp)
+    if (edgeButton != null) {
+        ScreenScaffold(scrollState = state, edgeButton = edgeButton, contentPadding = padding, content = body)
+    } else {
+        ScreenScaffold(scrollState = state, contentPadding = padding, content = body)
     }
-}
-
-@Composable
-private fun TaskRow(
-    task: Task,
-    accent: Color,
-    metadata: String?,
-    editable: Boolean,
-    editingEnabled: Boolean,
-    modifier: Modifier = Modifier,
-    lifted: Boolean = false,
-    showGrip: Boolean = false,
-    accessibilityMoves: List<CustomAccessibilityAction> = emptyList(),
-    onToggle: () -> Unit,
-    click: () -> Unit,
-) {
-    val shape = RoundedCornerShape(20.dp)
-    val haptics = LocalHapticFeedback.current
-    val elevation = if (lifted) Modifier.shadow(6.dp, shape) else Modifier
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 50.dp).then(elevation).clip(shape)
-            .background(lerp(surface, accent, if (lifted) 0.24f else 0.09f))
-            .border(1.dp, accent.copy(alpha = if (lifted) 0.85f else 0.20f), shape),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val hasCheckbox = editable && task.canChangeCompletion
-        if (hasCheckbox) {
-            val checked = !task.pending
-            Box(
-                Modifier.size(48.dp)
-                    .semantics { contentDescription = if (checked) "Reopen ${task.title}" else "Complete ${task.title}" }
-                    .toggleable(value = checked, enabled = editingEnabled, role = Role.Checkbox) {
-                        haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                        onToggle()
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                val checkShape = RoundedCornerShape(5.dp)
-                Box(Modifier.size(19.dp)
-                    .background(if (checked) accent else surface, checkShape)
-                    .border(1.dp, accent, checkShape), contentAlignment = Alignment.Center) {
-                    if (checked) Text("✓", color = background, fontSize = 12.sp)
-                }
-            }
-        }
-        Column(
-            Modifier.weight(1f).heightIn(min = 50.dp)
-                .semantics { customActions = accessibilityMoves }
-                .clickable(enabled = !lifted, role = Role.Button) {
-                    haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                    click()
-                }
-                .padding(start = if (hasCheckbox) 0.dp else 14.dp, end = if (showGrip) 5.dp else 13.dp,
-                    top = 7.dp, bottom = 7.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(task.title, color = if (task.pending) ink else muted, fontFamily = rounded,
-                fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                textDecoration = if (task.completed) TextDecoration.LineThrough else null)
-            val subtitle = when {
-                task.pending -> metadata
-                task.completed -> "Completed"
-                else -> "Cancelled"
-            }
-            subtitle?.let {
-                Text(it, color = accent, fontSize = 11.sp, lineHeight = 13.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (showGrip) {
-            Canvas(Modifier.padding(end = 13.dp).size(width = 10.dp, height = 16.dp)) {
-                for (column in 1..2) {
-                    for (row in 1..3) {
-                        drawCircle(accent.copy(alpha = if (lifted) 1f else 0.56f), 1.15.dp.toPx(),
-                            Offset(size.width * column / 3f, size.height * row / 4f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConnectionField(label: String, text: String, update: (String) -> Unit) {
-    BasicTextField(
-        value = text, onValueChange = update, singleLine = true,
-        modifier = Modifier.fillMaxWidth().background(surface, RoundedCornerShape(12.dp)),
-        textStyle = TextStyle(color = ink, fontSize = 14.sp),
-        cursorBrush = SolidColor(violet),
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
-        decorationBox = { field ->
-            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 9.dp), contentAlignment = Alignment.CenterStart) {
-                if (text.isEmpty()) Text(label, color = muted, fontSize = 13.sp)
-                field()
-            }
-        },
-    )
 }

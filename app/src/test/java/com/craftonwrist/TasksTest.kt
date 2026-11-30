@@ -51,6 +51,7 @@ class TasksTest {
         val today = LocalDate.parse("2026-12-03")
         assertEquals(listOf("today", "later"), list.upcoming(today).map { it.id })
         assertEquals(today, list.upcoming(today).first().date)
+        assertEquals(listOf("before"), list.overdue(today).map { it.id })
         assertEquals("Today", countdown(today, today))
         assertEquals("Tomorrow", countdown(today.plusDays(1), today))
         assertEquals("Overdue", countdown(today.minusDays(1), today))
