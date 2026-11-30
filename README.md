@@ -76,15 +76,23 @@ Dates come from Craft's date-only `scheduleDate` fields and are interpreted as c
 
 ## Design
 
-The interface uses an OLED-black background, a grey ramp, and one accent colour (`#F0282D`) reserved for what needs attention: open priorities, tasks due today, overdue tasks, and switches that are on. Large counts use the dot-matrix Doto typeface, labels use Space Mono, and task text uses Space Grotesk. The fonts are subset and bundled under the SIL Open Font License; see `licenses/`. Tokens and shared components live in `Design.kt`, and tiles use the same palette.
+The interface follows Nothing OS 5.0, using the same tokens as StructuredOnWrist:
 
-The look follows Nothing's design language: a faint dot grid behind every screen, dot-matrix headlines and numbers, a Glyph-style ring of dots round the bezel that fills as tasks are completed (its leading dot turns red when something is overdue or a priority is open), dot meters on section rows, and dot-matrix pictograms for empty states. Tiles carry the same ring.
+- Pure black background, `#1B1B1B` surfaces, and white text at 100, 50 and 18 % opacity. No shadows, gradients or blur.
+- "On" and "done" invert to white with black content: switches, checkmarks and the primary button. Nothing is coloured to look active.
+- Red (`#D71921`) appears at most twice on a screen, and only for overdue tasks.
+- Geist for text and Geist Mono for numbers and dates. Doto, a dot-matrix face, is used for the one hero number on a screen. Only small labels are uppercase. All fonts are bundled under the SIL Open Font License; see `licenses/`.
+- A Glyph-style ring of 48 dots runs round the bezel and fills as tasks are completed. It flashes fully lit when you complete a task, with a confirm haptic. A single breathing dot shows syncing.
+- Motion uses 100, 200 and 300 ms with one decelerating curve. Haptics fire only on completing a task, toggling a switch, a failed save, and picking up or dropping a task.
+- Each screen's main action sits in the Wear OS edge button. Side margins scale with the screen, and screenshots are checked at 192 dp and 227 dp.
+
+Tokens and shared components live in `Design.kt`, and tiles use the same palette and dot ring.
 
 Overdue tasks appear at the top of **Upcoming** and on the Deadlines tile.
 
 ## Screenshots
 
-`ScreensTest` drives the demo with Robolectric and renders each screen at Galaxy Watch size. Record PNGs to `app/build/screens/` with:
+`ScreensTest` and `SmallScreensTest` drive the demo with Robolectric and render each screen at Galaxy Watch size and at 192 dp. Record PNGs to `app/build/screens/` with:
 
 ```sh
 ./gradlew testDebugUnitTest --tests '*ScreensTest*' -Droborazzi.test.record=true

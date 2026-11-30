@@ -21,13 +21,13 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w227dp-h227dp-small-round-watch-xhdpi")
-class ScreensTest {
+open class ScreensTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     private fun shot(name: String) {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1500)
-        compose.onRoot().captureRoboImage("build/screens/$name.png")
+        compose.onRoot().captureRoboImage("build/screens/${javaClass.simpleName}/$name.png")
     }
 
     private fun tap(text: String) {
@@ -63,7 +63,7 @@ class ScreensTest {
 
     @Test fun all() {
         tap("PREVIEW DEMO")
-        tap("ALL")
+        tap("All tasks")
         shot("3-all")
     }
 
@@ -82,7 +82,11 @@ class ScreensTest {
 
     @Test fun settings() {
         tap("PREVIEW DEMO")
-        tap("SETTINGS")
+        tap("Settings")
         shot("5-settings")
     }
 }
+
+/** The same screens on a 192 dp watch, the smallest size Wear OS supports. */
+@Config(sdk = [35], qualifiers = "w192dp-h192dp-small-round-watch-xhdpi")
+class SmallScreensTest : ScreensTest()

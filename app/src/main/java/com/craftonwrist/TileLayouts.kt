@@ -12,13 +12,14 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-// Same tokens as the app: OLED black, greys, and one accent for what needs attention.
-private val ink = 0xFFF2F2F2.toInt()
-private val muted = 0xFF8E8E8E.toInt()
-private val dim = 0xFF585858.toInt()
+// Same Nothing OS 5.0 tokens as the app: black, #1B1B1B, white at 100/50/18 %, red only for overdue.
+private val ink = 0xFFFFFFFF.toInt()
+private val muted = 0x80FFFFFF.toInt()
+private val dim = 0x2EFFFFFF.toInt()
 private val night = 0xFF000000.toInt()
-private val panel = 0xFF141414.toInt()
-private val unlit = 0xFF333333.toInt()
+private val panel = 0xFF1B1B1B.toInt()
+private val unlit = 0x24FFFFFF.toInt()
+private val signal = 0xFFD71921.toInt()
 private val shortDate = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val sectionPrefix = Regex("""^\d+\s*/\s*""")
 
@@ -30,7 +31,6 @@ internal class CraftTileLayout(
     private val width = (screenWidthDp.takeIf { it > 0 } ?: 192).toFloat()
     private val wide = width >= 225
     private val body = width * 0.80f
-    private val accent = kind.accent
 
     fun render(list: TaskList?, today: LocalDate): Layout.LayoutElement {
         val content = when {
@@ -43,7 +43,7 @@ internal class CraftTileLayout(
             val sections = if (kind == SurfaceKind.PRIORITY) listOfNotNull(tasks.priority) else tasks.sections
             val done = sections.sumOf { section -> section.tasks.count(Task::completed) }
             val open = sections.sumOf { it.pending.size }
-            val flag = tasks.overdue(today).isNotEmpty() || (tasks.priority?.pending?.isNotEmpty() == true)
+            val flag = sections.any { section -> section.pending.any { it.date != null && it.date < today } }
             dotRing(if (done + open == 0) 0f else done.toFloat() / (done + open), flag)
         }
         return Layout.Box.Builder()
@@ -67,7 +67,7 @@ internal class CraftTileLayout(
             .setAnchorType(Layout.ARC_ANCHOR_START)
         for (index in 0 until dots) {
             val color = when {
-                flag && index == lit.coerceAtMost(dots - 1) -> accent
+                flag && index == lit.coerceAtMost(dots - 1) -> signal
                 index < lit -> ink
                 else -> unlit
             }
@@ -91,7 +91,7 @@ internal class CraftTileLayout(
         val shown = tasks.take(2)
         return column(body)
             .addContent(kicker("Priority"))
-            .addContent(metric(tasks.size.toString(), "open", accent))
+            .addContent(metric(tasks.size.toString(), "open"))
             .addContent(vSpace(5f))
             .apply {
                 shown.forEachIndexed { index, task ->
@@ -123,7 +123,7 @@ internal class CraftTileLayout(
         }
         return column(body)
             .addContent(kicker(if (days < 0) "Overdue" else "Next up"))
-            .addContent(metric(value, label, if (days <= 0) accent else ink))
+            .addContent(metric(value, label, if (days < 0) signal else ink))
             .addContent(vSpace(7f))
             .addContent(Layout.Box.Builder().setWidth(dp(body)).setHeight(dp(if (wide) 44f else 40f))
                 .setModifiers(surface(panel, 16f, sidePadding = 12f))
@@ -163,10 +163,10 @@ internal class CraftTileLayout(
 
     private fun overviewRow(section: Section, cardWidth: Float): Layout.LayoutElement {
         val flagged = section.priority && section.pending.isNotEmpty()
-        val tone = if (flagged) accent else if (section.pending.isEmpty()) dim else muted
+        val tone = if (section.pending.isEmpty()) dim else ink
         return row(cardWidth, if (wide) 18f else 16f)
             .setModifiers(Modifiers.Modifiers.Builder().setPadding(padding(side = 10f)).build())
-            .addContent(marker(if (flagged) accent else dim, 5f, 5f))
+            .addContent(marker(if (flagged) ink else dim, 5f, 5f))
             .addContent(hSpace(7f))
             .addContent(labelBox(section.name.replace(sectionPrefix, ""), cardWidth - 62f, ink, if (wide) 12f else 11f))
             .addContent(labelBox(section.pending.size.toString(), 27f, tone, 12f, end = true))
