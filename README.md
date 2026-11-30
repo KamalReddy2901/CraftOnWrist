@@ -2,6 +2,19 @@
 
 A standalone Wear OS companion for the Craft document **Things to do**. The round watch app displays task counts, sections in Craft order, task details, and upcoming scheduled tasks. Tiles and watch-face complications read the cached snapshot on the watch. The app needs internet access for a fresh sync.
 
+**Features**
+
+- Task counts, sections in Craft order, task details, and an Upcoming view with overdue tasks on top
+- Complete, reopen and drag to reorder tasks from the watch (writes back to Craft)
+- Three tiles (Priority, Deadlines, Overview) and three complications (Pending, Priority Count, Next Deadline)
+- Hourly background sync with offline cache, plus deadline reminders and an optional morning briefing
+- Nothing OS 5.0 look: true black, Doto hero numbers, a 48-dot Glyph ring that fills as you finish tasks
+- Demo mode with sample tasks, so you can try it before connecting Craft
+
+![Screens at 227 dp and 192 dp, plus tiles (demo data)](docs/screenshots/overview.png)
+
+**Tech stack:** Kotlin, Jetpack Compose for Wear OS (Material 3 1.7.2), Wear Tiles and complications, WorkManager, Android Keystore for the API key, Robolectric + Roborazzi screenshot tests. AGP 9.2, compileSdk 37, package `com.craftonwrist`.
+
 ## Build on macOS
 
 Use JDK 21 and Android SDK Command-line Tools. Install the SDK platform, build tools, and ADB, then run the Gradle wrapper.
